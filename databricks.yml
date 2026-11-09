@@ -1,0 +1,23 @@
+# This is a Declarative Automation Bundle definition for adventureworks-lakehouse.
+# The Databricks extension requires databricks.yml configuration file.
+# See https://docs.databricks.com/dev-tools/bundles/index.html for documentation.
+
+bundle:
+  name: adventureworks-lakehouse
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dbc-0d1ee643-298f.cloud.databricks.com
+
+  ## Optionally, there could be 'staging' or 'prod' targets here.
+  #
+  # prod:
+  #   mode: production
+  #   workspace:
+  #     host: https://dbc-0d1ee643-298f.cloud.databricks.com
