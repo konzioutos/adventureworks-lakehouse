@@ -7,4 +7,4 @@ resources:
       tasks:
         - task_key: ingest_raw_to_bronze
           notebook_task:
-            notebook_path: ../notebooks/bronze/ingest_raw_to_bronze.py
+            notebook_path: ../notebooks/bronze/ingest_raw_to_bronze.ipynb
