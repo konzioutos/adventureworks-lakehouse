@@ -13,8 +13,27 @@ resources:
           max_retries: 1
           min_retry_interval_millis: 60000
 
+        # Silver dimensions: each one only needs Bronze, so they run in parallel.
         - task_key: silver_product
           depends_on:
             - task_key: ingest_raw_to_bronze
           notebook_task:
             notebook_path: ../notebooks/silver/silver_product.ipynb
+
+        - task_key: silver_region
+          depends_on:
+            - task_key: ingest_raw_to_bronze
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_region.ipynb
+
+        - task_key: silver_salesperson
+          depends_on:
+            - task_key: ingest_raw_to_bronze
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_salesperson.ipynb
+
+        - task_key: silver_reseller
+          depends_on:
+            - task_key: ingest_raw_to_bronze
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_reseller.ipynb
