@@ -8,3 +8,7 @@ resources:
         - task_key: ingest_raw_to_bronze
           notebook_task:
             notebook_path: ../notebooks/bronze/ingest_raw_to_bronze.ipynb
+          # Auto Loader stops on purpose when a file has a new column.
+          # One retry picks up the new column and finishes the load.
+          max_retries: 1
+          min_retry_interval_millis: 60000
