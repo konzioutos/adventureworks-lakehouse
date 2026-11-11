@@ -1,7 +1,7 @@
 resources:
   jobs:
-    raw_to_bronze:
-      name: adventureworks_raw_to_bronze
+    adventureworks_pipeline:
+      name: adventureworks_pipeline
       max_concurrent_runs: 1
 
       tasks:
@@ -12,3 +12,9 @@ resources:
           # One retry picks up the new column and finishes the load.
           max_retries: 1
           min_retry_interval_millis: 60000
+
+        - task_key: silver_product
+          depends_on:
+            - task_key: ingest_raw_to_bronze
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_product.ipynb
