@@ -1,7 +1,7 @@
 """Helpers shared by the Silver notebooks.
 
 Import from a notebook in this folder with:
-    from silver_utils import keep_latest, overwrite_table, run_quality_checks, rows_missing_in
+    from silver_utils import keep_latest, overwrite_table, rescued_rows, run_quality_checks, rows_missing_in
 """
 
 from pyspark.sql import Window
@@ -12,20 +12,41 @@ DQ_RESULTS_TABLE = "adventureworks.monitoring.dq_results"
 
 
 def keep_latest(df, key):
-    """Keep one row per key: the most recently ingested one.
+    """Keep the latest version of each key: the rows from the newest file.
 
     key: one column name ("ProductKey") or a list for a key made of several
          columns (["SalesOrderNumber", "ProductKey"]).
 
     Bronze is append-only, so the same key can appear in several files
     (e.g. Product.csv and later Product_20261201.csv).
+
+    Newest file = latest _ingested_at. Files loaded in the same run have the same
+    _ingested_at, so then the file name decides: Product_20261201.csv comes after
+    Product.csv, and dated files sort by date. Name new files <Name>_YYYYMMDD.csv.
+
+    If the newest file has the same key twice, both rows are kept on purpose:
+    the "key is unique" check of the notebook then fails and shows them,
+    instead of one row being picked at random and the other silently dropped.
     """
-    latest_first = Window.partitionBy(key).orderBy(F.col("_ingested_at").desc())
-    return (
-        df.withColumn("_row_number", F.row_number().over(latest_first))
-        .where("_row_number = 1")
-        .drop("_row_number")
+    newest_first = Window.partitionBy(key).orderBy(
+        F.col("_ingested_at").desc(), F.col("_source_file").desc()
     )
+    return (
+        df.withColumn("_rank", F.rank().over(newest_first))
+        .where("_rank = 1")
+        .drop("_rank")
+    )
+
+
+def rescued_rows(df):
+    """Rows with values in _rescued_data: data that did not fit the columns in Bronze.
+
+    They would reach Silver with missing values, so this is used as a data
+    quality check. Returns no rows if the Bronze table has no _rescued_data column.
+    """
+    if "_rescued_data" not in df.columns:
+        return df.limit(0)
+    return df.where(F.col("_rescued_data").isNotNull())
 
 
 def rows_missing_in(df, column, ref_table, ref_column=None):
