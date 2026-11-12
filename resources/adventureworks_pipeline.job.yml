@@ -37,3 +37,27 @@ resources:
             - task_key: ingest_raw_to_bronze
           notebook_task:
             notebook_path: ../notebooks/silver/silver_reseller.ipynb
+
+        # These check that their keys exist in the Silver dimensions,
+        # so they wait for the dimensions they point to.
+        - task_key: silver_salespersonregion
+          depends_on:
+            - task_key: silver_salesperson
+            - task_key: silver_region
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_salespersonregion.ipynb
+
+        - task_key: silver_targets
+          depends_on:
+            - task_key: silver_salesperson
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_targets.ipynb
+
+        - task_key: silver_sales
+          depends_on:
+            - task_key: silver_product
+            - task_key: silver_reseller
+            - task_key: silver_salesperson
+            - task_key: silver_region
+          notebook_task:
+            notebook_path: ../notebooks/silver/silver_sales.ipynb
