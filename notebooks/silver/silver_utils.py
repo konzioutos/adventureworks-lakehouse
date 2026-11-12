@@ -7,6 +7,9 @@ Import from a notebook in this folder with:
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 
+# Created by notebooks/setup/setup.ipynb
+DQ_RESULTS_TABLE = "adventureworks.monitoring.dq_results"
+
 
 def keep_latest(df, key):
     """Keep one row per key: the most recently ingested one.
@@ -37,21 +40,34 @@ def rows_missing_in(df, column, ref_table, ref_column=None):
 
 
 def run_quality_checks(checks, table_name):
-    """Run data quality checks and fail if any of them finds bad rows.
+    """Run data quality checks, save the results, and fail if any check finds bad rows.
 
     checks: {"rule description": dataframe with the rows that break the rule}
     Call this BEFORE writing, so bad data never reaches Silver.
+    Every result (PASS and FAIL) is appended to DQ_RESULTS_TABLE.
     """
+    results = []
     failed = []
 
     for rule, bad_rows in checks.items():
         bad_count = bad_rows.count()
         if bad_count == 0:
             print(f"PASS  {rule}")
+            results.append((table_name, rule, bad_count, "PASS"))
         else:
             print(f"FAIL  {rule}: {bad_count} rows")
             bad_rows.show(10, truncate=False)
+            results.append((table_name, rule, bad_count, "FAIL"))
             failed.append(rule)
+
+    # Saved before raising, so a failed run is recorded too
+    spark = bad_rows.sparkSession
+    (
+        spark.createDataFrame(results, "table_name STRING, rule STRING, bad_rows BIGINT, status STRING")
+        .withColumn("checked_at", F.current_timestamp())
+        .write.mode("append")
+        .saveAsTable(DQ_RESULTS_TABLE)
+    )
 
     if failed:
         raise Exception(f"Data quality failed, nothing was written to {table_name}: {failed}")

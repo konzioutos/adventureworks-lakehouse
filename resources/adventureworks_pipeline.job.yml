@@ -3,9 +3,19 @@ resources:
     adventureworks_pipeline:
       name: adventureworks_pipeline
       max_concurrent_runs: 1
+      # A normal run takes a few minutes. If something hangs, stop it after 1 hour
+      # instead of running (and costing) forever.
+      timeout_seconds: 3600
 
       tasks:
+        # Creates schemas, the checkpoint volume and monitoring.dq_results (IF NOT EXISTS).
+        - task_key: setup
+          notebook_task:
+            notebook_path: ../notebooks/setup/setup.ipynb
+
         - task_key: ingest_raw_to_bronze
+          depends_on:
+            - task_key: setup
           notebook_task:
             notebook_path: ../notebooks/bronze/ingest_raw_to_bronze.ipynb
           # Auto Loader stops on purpose when a file has a new column.
