@@ -1,7 +1,7 @@
 """Helpers shared by the Silver notebooks.
 
 Import from a notebook in this folder with:
-    from silver_utils import keep_latest, run_quality_checks, rows_missing_in
+    from silver_utils import keep_latest, overwrite_table, run_quality_checks, rows_missing_in
 """
 
 from pyspark.sql import Window
@@ -37,6 +37,18 @@ def rows_missing_in(df, column, ref_table, ref_column=None):
     ref_column = ref_column or column
     ref = df.sparkSession.table(ref_table).select(F.col(ref_column).alias("_ref_key"))
     return df.join(ref, df[column] == ref["_ref_key"], "left_anti")
+
+
+def overwrite_table(df, table_name):
+    """Replace all rows of a Silver table. The table itself is not changed.
+
+    The table must already exist (notebooks/setup/setup.ipynb creates it), so its
+    column types, comments and constraints stay as defined there.
+    Columns are matched by name. A column of df that is not in the table makes
+    the write fail, instead of silently changing the schema.
+    """
+    df.createOrReplaceTempView("silver_new_rows")
+    df.sparkSession.sql(f"INSERT OVERWRITE {table_name} BY NAME SELECT * FROM silver_new_rows")
 
 
 def run_quality_checks(checks, table_name):

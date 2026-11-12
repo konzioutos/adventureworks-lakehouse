@@ -8,7 +8,8 @@ resources:
       timeout_seconds: 3600
 
       tasks:
-        # Creates schemas, the checkpoint volume and monitoring.dq_results (IF NOT EXISTS).
+        # Creates schemas, the checkpoint volume, monitoring.dq_results
+        # and the Silver tables with their constraints (IF NOT EXISTS).
         - task_key: setup
           notebook_task:
             notebook_path: ../notebooks/setup/setup.ipynb
