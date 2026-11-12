@@ -9,9 +9,6 @@ Tested in tests/test_silver_utils.py.
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 
-# Created by notebooks/setup/setup.ipynb
-DQ_RESULTS_TABLE = "adventureworks.monitoring.dq_results"
-
 
 def parse_money(column, scale=4):
     """Money text to DECIMAL(18, scale): "$1,234.56" -> 1234.5600.
@@ -94,13 +91,18 @@ def overwrite_table(df, table_name):
     df.sparkSession.sql(f"INSERT OVERWRITE {table_name} BY NAME SELECT * FROM silver_new_rows")
 
 
-def run_quality_checks(checks, table_name):
+def run_quality_checks(checks, table_name, run_id=None):
     """Run data quality checks, save the results, and fail if any check finds bad rows.
 
-    checks: {"rule description": dataframe with the rows that break the rule}
+    checks:     {"rule description": dataframe with the rows that break the rule}
+    table_name: full name of the table the checks protect, e.g. adventureworks.silver.product
+    run_id:     job run id ("{{job.run_id}}"). Empty or None when the notebook is run by hand.
+
     Call this BEFORE writing, so bad data never reaches Silver.
-    Every result (PASS and FAIL) is appended to DQ_RESULTS_TABLE.
+    Every result (PASS and FAIL) is appended to <catalog>.monitoring.dq_results,
+    in the same catalog as table_name.
     """
+    run_id = int(run_id) if run_id else None
     results = []
     failed = []
 
@@ -108,20 +110,23 @@ def run_quality_checks(checks, table_name):
         bad_count = bad_rows.count()
         if bad_count == 0:
             print(f"PASS  {rule}")
-            results.append((table_name, rule, bad_count, "PASS"))
+            results.append((table_name, rule, bad_count, "PASS", run_id))
         else:
             print(f"FAIL  {rule}: {bad_count} rows")
             bad_rows.show(10, truncate=False)
-            results.append((table_name, rule, bad_count, "FAIL"))
+            results.append((table_name, rule, bad_count, "FAIL", run_id))
             failed.append(rule)
 
     # Saved before raising, so a failed run is recorded too
+    catalog = table_name.split(".")[0]
     spark = bad_rows.sparkSession
     (
-        spark.createDataFrame(results, "table_name STRING, rule STRING, bad_rows BIGINT, status STRING")
+        spark.createDataFrame(
+            results, "table_name STRING, rule STRING, bad_rows BIGINT, status STRING, run_id BIGINT"
+        )
         .withColumn("checked_at", F.current_timestamp())
         .write.mode("append")
-        .saveAsTable(DQ_RESULTS_TABLE)
+        .saveAsTable(f"{catalog}.monitoring.dq_results")
     )
 
     if failed:

@@ -7,6 +7,18 @@ resources:
       # instead of running (and costing) forever.
       timeout_seconds: 3600
 
+      # Every task gets these as notebook widgets: dbutils.widgets.get("catalog")
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: run_id
+          default: "{{job.run_id}}" # filled in by Databricks on every run, saved in dq_results
+
+      # The user who deploys the bundle, so no email address is written in the repo
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+
       tasks:
         # Creates schemas, the checkpoint volume, monitoring.dq_results
         # and the Silver tables with their constraints (IF NOT EXISTS).
