@@ -1,7 +1,9 @@
 """Helpers shared by the Silver notebooks.
 
 Import from a notebook in this folder with:
-    from silver_utils import keep_latest, overwrite_table, rescued_rows, run_quality_checks, rows_missing_in
+    from silver_utils import keep_latest, parse_money, ...
+
+Tested in tests/test_silver_utils.py.
 """
 
 from pyspark.sql import Window
@@ -9,6 +11,26 @@ from pyspark.sql import functions as F
 
 # Created by notebooks/setup/setup.ipynb
 DQ_RESULTS_TABLE = "adventureworks.monitoring.dq_results"
+
+
+def parse_money(column, scale=4):
+    """Money text to DECIMAL(18, scale): "$1,234.56" -> 1234.5600.
+
+    column: name of a STRING column. Spaces, "$" and "," are removed.
+    Returns NULL when the text is empty or not a number (try_cast does not fail),
+    so add a data quality check for it.
+    """
+    return F.expr(f"try_cast(regexp_replace(trim({column}), '[$,]', '') AS DECIMAL(18,{scale}))")
+
+
+def parse_long_date(column):
+    """Long date text to DATE: "Friday, August 25, 2017" -> 2017-08-25.
+
+    column: name of a STRING column. Spark cannot read the day name ("Friday"),
+    so it is removed first. Returns NULL when the text is not a valid date,
+    so add a data quality check for it.
+    """
+    return F.expr(f"try_to_date(regexp_replace(trim({column}), '^[A-Za-z]+, ', ''), 'MMMM d, yyyy')")
 
 
 def keep_latest(df, key):
