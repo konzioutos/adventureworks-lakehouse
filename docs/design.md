@@ -201,8 +201,8 @@ All checks run with `run_quality_checks` before writing, and are saved in `monit
 ### Profiling results
 
 Run on the Silver tables before the design was fixed (2026-11-15).
-The queries are in [profiling.sql](profiling.sql): run them again after new data arrives,
-to check that the assumptions still hold.
+The queries are in [notebooks/analysis/gold_profiling.ipynb](../notebooks/analysis/gold_profiling.ipynb):
+run it again after new data arrives, to check that the assumptions still hold.
 
 | # | Question | Result |
 |---|---|---|
