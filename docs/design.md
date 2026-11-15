@@ -50,7 +50,7 @@ erDiagram
 
 | Table | Grain (primary key) | Source | Load |
 |---|---|---|---|
-| `dim_date` | One row per day (`date`), 2017-01-01 to 2021-12-31 | Generated | Full rebuild |
+| `dim_date` | One row per day (`date`), whole years covering every sales date and target month (now 2017-01-01 to 2021-12-31) | Generated | Full rebuild |
 | `dim_product` | `ProductKey` | silver.product | Full rebuild |
 | `dim_reseller` | `ResellerKey` | silver.reseller | Full rebuild |
 | `dim_region` | `SalesTerritoryKey` | silver.region | Full rebuild |
@@ -196,6 +196,7 @@ All checks run with `run_quality_checks` before writing, and are saved in `monit
 | `fact_sales` | Row count, `SUM(Sales)` and `SUM(Cost)` equal silver.sales |
 | `fact_sales_target` | Every target has a salesperson; `SUM(Target)` equals silver.targets |
 | `agg_salesperson_month` | `SUM(target)` equals silver.targets; `SUM(covered_region_sales)` equals the sum over regions of (region sales × number of salespeople covering the region), so each sale is counted exactly once per covering salesperson |
+| `dim_salesperson` | At most one Director of Sales (G4) |
 | `bridge_salesperson_region` | The Director of Sales covers every region (G4) |
 
 ### Profiling results

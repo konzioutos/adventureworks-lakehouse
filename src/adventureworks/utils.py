@@ -7,6 +7,8 @@ A notebook in notebooks/<layer>/ imports them with:
 Tested in tests/test_utils.py.
 """
 
+from datetime import date
+
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 
@@ -80,16 +82,40 @@ def rows_missing_in(df, column, ref_table, ref_column=None):
     return df.join(ref, df[column] == ref["_ref_key"], "left_anti")
 
 
+def date_dimension(spark, first_date, last_date):
+    """One row per day, for whole calendar years: Jan 1 of the year of first_date
+    to Dec 31 of the year of last_date.
+
+    first_date, last_date: datetime.date, e.g. the first and last date in the data.
+    Whole years, so a year is never cut in half (year-over-year compares full years).
+    """
+    first_day = date(first_date.year, 1, 1)
+    last_day = date(last_date.year, 12, 31)
+    days = spark.range(1).select(
+        F.explode(F.sequence(F.lit(first_day), F.lit(last_day))).alias("date")
+    )
+    return days.select(
+        "date",
+        F.year("date").alias("year"),
+        F.quarter("date").alias("quarter"),
+        F.month("date").alias("month"),
+        F.date_format("date", "MMMM").alias("month_name"),
+        F.trunc("date", "month").alias("month_start"),
+        F.dayofmonth("date").alias("day"),
+        F.date_format("date", "EEEE").alias("day_name"),
+    )
+
+
 def overwrite_table(df, table_name):
-    """Replace all rows of a Silver table. The table itself is not changed.
+    """Replace all rows of a Silver or Gold table. The table itself is not changed.
 
     The table must already exist (notebooks/setup/setup.ipynb creates it), so its
     column types, comments and constraints stay as defined there.
     Columns are matched by name. A column of df that is not in the table makes
     the write fail, instead of silently changing the schema.
     """
-    df.createOrReplaceTempView("silver_new_rows")
-    df.sparkSession.sql(f"INSERT OVERWRITE {table_name} BY NAME SELECT * FROM silver_new_rows")
+    df.createOrReplaceTempView("new_rows")
+    df.sparkSession.sql(f"INSERT OVERWRITE {table_name} BY NAME SELECT * FROM new_rows")
 
 
 def run_quality_checks(checks, table_name, run_id=None):
@@ -99,7 +125,7 @@ def run_quality_checks(checks, table_name, run_id=None):
     table_name: full name of the table the checks protect, e.g. adventureworks.silver.product
     run_id:     job run id ("{{job.run_id}}"). Empty or None when the notebook is run by hand.
 
-    Call this BEFORE writing, so bad data never reaches Silver.
+    Call this BEFORE writing, so bad data never reaches the table.
     Every result (PASS and FAIL) is appended to <catalog>.monitoring.dq_results,
     in the same catalog as table_name.
     """
