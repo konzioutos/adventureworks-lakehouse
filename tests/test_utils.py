@@ -1,11 +1,11 @@
-"""Tests for notebooks/silver/silver_utils.py."""
+"""Tests for src/adventureworks/utils.py."""
 
 from datetime import date, datetime
 from decimal import Decimal
 
 from pyspark.sql.types import DecimalType
 
-from silver_utils import keep_latest, parse_long_date, parse_money, rescued_rows
+from adventureworks.utils import keep_latest, parse_long_date, parse_money, rescued_rows
 
 RAW = "/Volumes/adventureworks/raw/files/"
 NOV_1 = datetime(2026, 11, 1, 8, 0)

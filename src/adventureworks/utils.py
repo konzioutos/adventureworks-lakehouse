@@ -1,9 +1,10 @@
-"""Helpers shared by the Silver notebooks.
+"""Helpers shared by the Silver and Gold notebooks.
 
-Import from a notebook in this folder with:
-    from silver_utils import keep_latest, parse_money, ...
+A notebook in notebooks/<layer>/ imports them with:
+    sys.path.append(os.path.abspath("../../src"))
+    from adventureworks.utils import keep_latest, parse_money, ...
 
-Tested in tests/test_silver_utils.py.
+Tested in tests/test_utils.py.
 """
 
 from pyspark.sql import Window
