@@ -21,7 +21,7 @@ resources:
 
       tasks:
         # Creates schemas, the checkpoint volume, monitoring.dq_results
-        # and the Silver tables with their constraints (IF NOT EXISTS).
+        # and the Silver and Gold tables with their constraints (IF NOT EXISTS).
         - task_key: setup
           notebook_task:
             notebook_path: ../notebooks/setup/setup.ipynb
@@ -84,3 +84,17 @@ resources:
             - task_key: silver_region
           notebook_task:
             notebook_path: ../notebooks/silver/silver_sales.ipynb
+
+        # Gold dimensions and bridge. dim_date needs the dates of sales and targets,
+        # so it waits for every Silver task.
+        - task_key: gold_dimensions
+          depends_on:
+            - task_key: silver_product
+            - task_key: silver_region
+            - task_key: silver_salesperson
+            - task_key: silver_reseller
+            - task_key: silver_salespersonregion
+            - task_key: silver_targets
+            - task_key: silver_sales
+          notebook_task:
+            notebook_path: ../notebooks/gold/gold_dimensions.ipynb

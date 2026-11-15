@@ -14,8 +14,8 @@ environment_version = "5"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The Silver helpers live next to the notebooks that import them
-pythonpath = ["notebooks/silver"]
+# Shared code: src/adventureworks
+pythonpath = ["src"]
 
 # managed by databricks environments setup-local — do not edit
 [tool.uv]

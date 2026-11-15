@@ -1,11 +1,17 @@
-"""Tests for notebooks/silver/silver_utils.py."""
+"""Tests for src/adventureworks/utils.py."""
 
 from datetime import date, datetime
 from decimal import Decimal
 
 from pyspark.sql.types import DecimalType
 
-from silver_utils import keep_latest, parse_long_date, parse_money, rescued_rows
+from adventureworks.utils import (
+    date_dimension,
+    keep_latest,
+    parse_long_date,
+    parse_money,
+    rescued_rows,
+)
 
 RAW = "/Volumes/adventureworks/raw/files/"
 NOV_1 = datetime(2026, 11, 1, 8, 0)
@@ -145,3 +151,33 @@ def test_rescued_rows_without_the_column(spark):
     df = spark.createDataFrame([("1",)], "key STRING")
 
     assert rescued_rows(df).count() == 0
+
+
+# ---------------------------------------------------------------- date_dimension
+
+def test_date_dimension_covers_whole_years(spark):
+    df = date_dimension(spark, date(2019, 7, 1), date(2020, 5, 31))
+
+    days = [row.date for row in df.orderBy("date").collect()]
+
+    assert days[0] == date(2019, 1, 1)
+    assert days[-1] == date(2020, 12, 31)
+    assert len(days) == 365 + 366  # 2020 is a leap year
+    assert len(set(days)) == len(days)
+
+
+def test_date_dimension_columns(spark):
+    df = date_dimension(spark, date(2020, 2, 29), date(2020, 2, 29))
+
+    row = df.where("date = DATE'2020-02-29'").first()
+
+    assert row.asDict() == {
+        "date": date(2020, 2, 29),
+        "year": 2020,
+        "quarter": 1,
+        "month": 2,
+        "month_name": "February",
+        "month_start": date(2020, 2, 1),
+        "day": 29,
+        "day_name": "Saturday",
+    }
