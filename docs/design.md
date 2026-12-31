@@ -176,12 +176,18 @@ erDiagram
 #### G9. Incremental load only where the data grows
 
 - **Decision:** `fact_sales` is loaded with an incremental MERGE on (`SalesOrderNumber`, `ProductKey`),
-  reading Silver rows with `_processed_at` later than the newest one already in Gold. All other
-  tables are fully rebuilt on every run.
+  reading Silver rows with `_processed_at` later than the newest `_silver_processed_at` already in Gold.
+  All other tables are fully rebuilt on every run.
 - **Why:** `fact_sales` is the only table that grows with time, and the pattern is the same one
   already used from Bronze to Silver. The watermark is read from the Gold table itself, so a failed
   run is simply picked up by the next one. The other tables are small, and rebuilding the aggregate
   every time means it can never get out of step with the facts it depends on.
+- **The watermark column is the one technical column in Gold.** Keeping it in `fact_sales` means the
+  data and the watermark are written by the same MERGE. A separate watermark table would need a second
+  write that can fail on its own; Change Data Feed would add version tracking for no gain at this size.
+- **Checks cover the whole fact, not only the new rows.** The dimensions are rebuilt on every run, so an
+  old fact row can lose its dimension row. The checks run on the table as it will be after the MERGE
+  (existing rows plus new rows), on every run, also when there are no new rows.
 - **No partitioning or clustering:** at this data size there is no measured need.
 
 ### Data quality checks
