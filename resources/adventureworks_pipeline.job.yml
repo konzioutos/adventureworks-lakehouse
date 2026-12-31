@@ -98,3 +98,11 @@ resources:
             - task_key: silver_sales
           notebook_task:
             notebook_path: ../notebooks/gold/gold_dimensions.ipynb
+
+        # Incremental fact. Its keys are checked against the Gold dimensions,
+        # so it waits for them (gold_dimensions already waits for silver_sales).
+        - task_key: gold_fact_sales
+          depends_on:
+            - task_key: gold_dimensions
+          notebook_task:
+            notebook_path: ../notebooks/gold/gold_fact_sales.ipynb
