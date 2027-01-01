@@ -2,7 +2,18 @@
 
 How to run, monitor and repair the pipeline. Design and reasoning: [design.md](design.md).
 
-All examples use the catalog `adventureworks` and the bundle target `dev`.
+Two environments, each with its own catalog:
+
+| | `dev` | `prod` |
+|---|---|---|
+| Catalog | `adventureworks` | `adventureworks_prod` |
+| Raw files | `/Volumes/adventureworks/raw/files/` | `/Volumes/adventureworks_prod/raw/files/` |
+| Deployed by | You, from a laptop | The CD workflow, after approval |
+| Runs as | You | The service principal `adventureworks-prod` |
+| Starts | By hand | When new files arrive |
+| Job name | `[dev <user>] adventureworks_pipeline` | `adventureworks_pipeline` |
+
+The examples use `dev`. For `prod`, use the catalog `adventureworks_prod`.
 
 - [Run the pipeline](#run-the-pipeline)
 - [Load new data](#load-new-data)
@@ -12,32 +23,37 @@ All examples use the catalog `adventureworks` and the bundle target `dev`.
 - [Change a table definition](#change-a-table-definition)
 - [Test with data safely](#test-with-data-safely)
 - [Release a code change](#release-a-code-change)
-- [CI credentials](#ci-credentials)
+- [Service principal credentials](#service-principal-credentials)
 - [Known gaps](#known-gaps)
 
 ---
 
 ## Run the pipeline
 
-The job has no schedule: it runs when started.
+**dev** runs when started:
 
 ```bash
 databricks bundle deploy -t dev     # only after a code change
 databricks bundle run adventureworks_pipeline -t dev
 ```
 
+**prod** starts by itself when new files land in its raw volume. It waits until no file has arrived
+for 2 minutes, so uploading several files starts one run. To run it by hand (e.g. after the first
+deployment, when the files were already there): Jobs & Pipelines → `adventureworks_pipeline` →
+**Run now**. Never deploy `prod` from a laptop: only the CD workflow does.
+
 - The job runs the **deployed** copy of the notebooks, not the local files.
-- In the workspace it is called `[dev <user>] adventureworks_pipeline` (development mode).
-- One run at a time (`max_concurrent_runs: 1`). A run is stopped after one hour.
+- One run at a time (`max_concurrent_runs: 1`). A run that starts during another one waits in a queue.
+  A run is stopped after one hour.
 - Every task is safe to rerun: Auto Loader remembers loaded files, incremental tables use `MERGE`
   on their keys, and all other tables are fully replaced.
 
 ## Load new data
 
-1. Upload the file to `/Volumes/adventureworks/raw/files/` with a **new name**:
+1. Upload the file to the raw volume of the environment (see the table above) with a **new name**:
    `<Name>_YYYYMMDD.csv`, tab-delimited, same header as the original file
    (e.g. `Sales_20270115.csv`, `Product_20270115.csv`).
-2. Run the job.
+2. dev: run the job. prod: it starts by itself.
 
 Rules:
 
@@ -171,29 +187,39 @@ changed one line, `Sales_20270102.csv` restored it).
    `databricks bundle deploy -t dev` uploads the local files, committed or not.
 3. Open a pull request. CI runs `databricks bundle validate` and the unit tests; `main` accepts
    only pull requests with a green check.
-4. Merge, then deploy from `main` so the workspace matches it:
+4. Merge. CI runs again on `main`, then the **deploy-prod** job waits for approval:
+   Actions → the run → **Review deployments** → `prod` → **Approve and deploy**.
+   Only a change that is merged and approved reaches `prod`. To not deploy a merge, reject it.
+5. Deploy `dev` from `main` too, so it matches:
 
    ```bash
    git checkout main && git pull
    databricks bundle deploy -t dev
    ```
 
+A deployment changes the job and the notebooks, not the data: the next `prod` run uses the new code.
+A change to a table definition also needs the steps in [Change a table definition](#change-a-table-definition),
+on the `prod` catalog.
+
 Unit tests locally: `uv run --no-sync pytest`.
 
-## CI credentials
+## Service principal credentials
 
-CI signs in as the service principal `github-actions-ci` (OAuth), with workspace access only and no
-table permissions. Its secret expires.
+| Service principal | Used by | Permissions | GitHub |
+|---|---|---|---|
+| `github-actions-ci` | CI (validate, tests) | Workspace access only, no tables | Repository secrets `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` |
+| `adventureworks-prod` | CD (deploy) and the prod job | Workspace access, `ALL PRIVILEGES` on `adventureworks_prod` only | Environment `prod`: variable `PROD_DATABRICKS_CLIENT_ID`, secrets `PROD_DATABRICKS_CLIENT_SECRET` and `ALERT_EMAIL` |
 
-Before the expiry date (shown on the service principal's **Secrets** tab):
+Their OAuth secrets expire. Before the expiry date (shown on the service principal's **Secrets** tab):
 
-1. Databricks: Settings → Identity and access → Service principals → `github-actions-ci` →
-   Secrets → **Generate secret**.
-2. GitHub: Settings → Secrets and variables → Actions → update `DATABRICKS_CLIENT_SECRET`.
-3. Rerun the last CI run (Actions → the run → **Re-run jobs**); when it is green, delete the old
+1. Databricks: Settings → Identity and access → Service principals → the principal → Secrets →
+   **Generate secret**.
+2. GitHub: update the secret (repository secret for CI, environment `prod` secret for CD).
+3. Rerun the last workflow run (Actions → the run → **Re-run jobs**); when it is green, delete the old
    secret in Databricks.
 
-An expired secret shows up as CI failing in the first step that signs in (*Validate the bundle*).
+An expired secret shows up as the first step that signs in failing (*Validate the bundle* or
+*Deploy the prod target*). The prod job keeps running on its own: it does not use the secret.
 
 ## Known gaps
 
@@ -202,4 +228,5 @@ An expired secret shows up as CI failing in the first step that signs in (*Valid
   old version, and raw files are never deleted. Products, resellers, regions and salespeople are
   referenced by sales, so removing them would break the facts anyway; targets are corrected, not removed.
 - **No test catalog** for tests that insert rows.
-- **Only a `dev` target**; no production target or automatic deployment yet.
+- **Table definition changes are not deployed.** `setup` creates missing tables but does not change
+  existing ones, so a changed definition needs a manual `ALTER TABLE` or rebuild in each catalog.

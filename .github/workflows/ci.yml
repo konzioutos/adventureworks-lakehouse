@@ -1,13 +1,19 @@
-# Checks every pull request to main: the bundle is valid and the unit tests pass.
-# Nothing is deployed from here.
+# CI: every pull request to main and every push to main must pass validate-and-test.
+# CD: after a push to main passes, deploy-prod deploys the prod target, once approved.
 #
-# Databricks sign-in: the CI service principal (OAuth), configured in the repository settings:
+# Repository settings (Settings -> Secrets and variables -> Actions):
 #   Variable DATABRICKS_HOST            workspace URL, the same as in databricks.yml
-#   Secret   DATABRICKS_CLIENT_ID       application id of the service principal
-#   Secret   DATABRICKS_CLIENT_SECRET   OAuth secret of the service principal
-# GitHub does not pass secrets to pull requests from forks, so a fork cannot use them.
+#   Secret   DATABRICKS_CLIENT_ID       CI service principal (no table permissions)
+#   Secret   DATABRICKS_CLIENT_SECRET
+# Environment "prod" (Settings -> Environments -> prod, with a required reviewer):
+#   Variable PROD_DATABRICKS_CLIENT_ID  prod service principal (owns the prod catalog, runs the job)
+#   Secret   PROD_DATABRICKS_CLIENT_SECRET
+#   Secret   ALERT_EMAIL                where prod failure emails go. A secret, not a variable:
+#                                       the logs of a public repo are public, and only secrets are masked
+# GitHub does not pass secrets to pull requests from forks, and the prod secrets only reach
+# the deploy-prod job, after a reviewer approves it.
 
-name: CI
+name: CI/CD
 
 on:
   pull_request:
@@ -16,10 +22,11 @@ on:
     branches: [main]
   workflow_dispatch: # run by hand from the Actions tab
 
-# A new push to the same branch cancels the run that is still going
+# A new push to the same pull request cancels its older CI run.
+# Runs on main are never cancelled: stopping a deployment halfway would leave it incomplete.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -52,3 +59,33 @@ jobs:
 
       - name: Unit tests
         run: uv run --no-sync pytest
+
+  deploy-prod:
+    needs: validate-and-test
+    # Only what is merged to main is deployed, never a pull request
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Waits for a reviewer's approval, then gets the prod variables and secrets
+    environment: prod
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.PROD_DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.PROD_DATABRICKS_CLIENT_SECRET }}
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: databricks/setup-cli@main
+        with:
+          version: 1.25.0
+
+      # The job runs as the same service principal that deploys it (run_as in databricks.yml).
+      # Values come in as environment variables, not ${{ }} in the script, so they are not
+      # written into the script text.
+      - name: Deploy the prod target
+        run: >
+          databricks bundle deploy -t prod
+          --var="prod_service_principal=$DATABRICKS_CLIENT_ID"
+          --var="alert_email=$ALERT_EMAIL"
