@@ -162,6 +162,7 @@ notebooks/analysis/           profiling queries behind the Gold design
 src/adventureworks/utils.py   shared helpers: parsing, deduplication, data quality, writes
 tests/                        unit tests for the helpers
 docs/design.md                design decisions and the evidence behind them
+docs/runbook.md               how to run, monitor, repair and rebuild the pipeline
 ```
 
 ## Key design decisions
@@ -183,4 +184,5 @@ Full reasoning and evidence: [docs/design.md](docs/design.md).
 
 - Region assignments have no dates, so historical achievement uses today's assignments.
 - Calendar years only: the source has no fiscal calendar.
-- Next: a production target with its own catalog and automated deployment, and a runbook.
+- A new file can correct a row but not remove one (see the [runbook](docs/runbook.md#known-gaps)).
+- Next: a production target with its own catalog and automated deployment.

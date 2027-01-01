@@ -1,0 +1,201 @@
+# Runbook
+
+How to run, monitor and repair the pipeline. Design and reasoning: [design.md](design.md).
+
+All examples use the catalog `adventureworks` and the bundle target `dev`.
+
+- [Run the pipeline](#run-the-pipeline)
+- [Load new data](#load-new-data)
+- [Monitor](#monitor)
+- [When a run fails](#when-a-run-fails)
+- [Rebuild a table](#rebuild-a-table)
+- [Change a table definition](#change-a-table-definition)
+- [Test with data safely](#test-with-data-safely)
+- [Release a code change](#release-a-code-change)
+- [CI credentials](#ci-credentials)
+- [Known gaps](#known-gaps)
+
+---
+
+## Run the pipeline
+
+The job has no schedule: it runs when started.
+
+```bash
+databricks bundle deploy -t dev     # only after a code change
+databricks bundle run adventureworks_pipeline -t dev
+```
+
+- The job runs the **deployed** copy of the notebooks, not the local files.
+- In the workspace it is called `[dev <user>] adventureworks_pipeline` (development mode).
+- One run at a time (`max_concurrent_runs: 1`). A run is stopped after one hour.
+- Every task is safe to rerun: Auto Loader remembers loaded files, incremental tables use `MERGE`
+  on their keys, and all other tables are fully replaced.
+
+## Load new data
+
+1. Upload the file to `/Volumes/adventureworks/raw/files/` with a **new name**:
+   `<Name>_YYYYMMDD.csv`, tab-delimited, same header as the original file
+   (e.g. `Sales_20270115.csv`, `Product_20270115.csv`).
+2. Run the job.
+
+Rules:
+
+- **Never overwrite or delete a raw file.** A file uploaded again under the same name is not
+  loaded again, and Bronze, Silver and Gold are rebuilt from the raw files.
+- A file only needs the rows that are new or changed. For each key, Silver keeps the version
+  from the newest file (newest load; within one load, the file name that sorts last).
+- A file cannot remove a row: see [Known gaps](#known-gaps).
+
+## Monitor
+
+| Where | What you find |
+|---|---|
+| Failure email | Sent to the user who deployed the bundle when any task fails |
+| Jobs & Pipelines → run → task | The `print` output: rows read, inserted, updated, and for a failed check up to 10 of the bad rows |
+| `monitoring.dq_results` | One row per check per run, PASS and FAIL, with the number of bad rows |
+
+`databricks bundle run` prints only notebook exit values, not the `print` output: open the run
+in the UI to see it.
+
+```sql
+-- Failed checks, newest first
+SELECT checked_at, table_name, rule, bad_rows, run_id
+FROM adventureworks.monitoring.dq_results
+WHERE status = 'FAIL'
+ORDER BY checked_at DESC;
+
+-- The latest result of every check, per table
+SELECT table_name, rule, status, bad_rows, checked_at
+FROM adventureworks.monitoring.dq_results
+QUALIFY checked_at = MAX(checked_at) OVER (PARTITION BY table_name)
+ORDER BY table_name, rule;
+```
+
+- Order by `checked_at` (UTC), not by `run_id`: run ids do not increase over time.
+- `run_id` opens the run in the UI: `<workspace URL>/jobs/runs/<run_id>`. It is NULL when a
+  notebook was run by hand.
+- The bad rows themselves are not stored, only their count. To see them all, run the check's
+  condition yourself on the Silver or Gold data.
+
+## When a run fails
+
+A failed task stops the tasks that depend on it. The other branches of the job still finish.
+
+### A data quality check failed
+
+Nothing was written to that table: it still holds the result of the last good run.
+
+1. Find the rule: the failure email links to the run; the task output names the rule and shows
+   up to 10 bad rows. The same rule is in `dq_results` with `status = 'FAIL'`.
+2. Decide where the problem is:
+   - **Bad source data** (a wrong value, a duplicate key in one file, a key missing in a
+     dimension): upload a corrected file under a new name, with the corrected rows only.
+     It wins over the bad version because it is newer.
+   - **A wrong rule or a bug**: fix the code, then [release the change](#release-a-code-change).
+3. Run the job again. `silver.sales` and `gold.fact_sales` pick up the same rows again, because
+   their watermark did not move.
+
+Gold reconciliation checks (e.g. `fact_sales` DQ-007, row count and totals equal Silver) fail when
+Silver lost rows that Gold still has, e.g. after a Silver rebuild. Then
+[rebuild `gold.fact_sales`](#rebuild-a-table).
+
+### The Bronze ingestion failed
+
+- The task loads every table and fails at the end, naming the tables that failed. The other
+  tables are loaded.
+- A file with a **new column** stops Auto Loader on purpose. The task retries once after a minute
+  and then loads the file with the new column. Silver reads named columns only, so a new column
+  does not reach Silver until the Silver notebook and table are changed.
+- A row with values that do not fit the columns keeps them in `_rescued_data`. The Silver check
+  "No values in `_rescued_data`" then fails: fix the file and upload it under a new name.
+
+### Any other failure
+
+Read the error in the task output. After the fix, use **Repair run** in the UI (reruns the failed
+task and the tasks after it) or start a new run: both are safe.
+
+## Rebuild a table
+
+| Table | How | What happens next run |
+|---|---|---|
+| Silver and Gold tables except the two below | Nothing to do | Fully replaced on every run |
+| `silver.sales` | `TRUNCATE TABLE adventureworks.silver.sales` | All Bronze rows are new again; then `gold.fact_sales` re-merges all lines (same values) |
+| `gold.fact_sales` | `TRUNCATE TABLE adventureworks.gold.fact_sales` | All Silver rows are loaded again |
+| A Bronze table | Drop the table **and** its checkpoint folder, together (below) | The table is reloaded from every raw file |
+
+Use `TRUNCATE`, not `DROP`: the table keeps its columns, comments and constraints.
+
+Bronze rebuild (example: `sales`), from a notebook:
+
+```python
+spark.sql("DROP TABLE IF EXISTS adventureworks.bronze.sales")
+dbutils.fs.rm("/Volumes/adventureworks/bronze/checkpoints/sales", recurse=True)
+```
+
+Only one of the two gives a wrong result: without the checkpoint the files are loaded twice
+(duplicates); without the table the checkpoint says "already loaded" and the table stays empty.
+
+## Change a table definition
+
+Tables are created by `notebooks/setup/setup.ipynb` with `CREATE TABLE IF NOT EXISTS`, so a changed
+definition is **not** applied to a table that already exists.
+
+- **Add a column or a constraint:** `ALTER TABLE` by hand, and change `setup.ipynb` the same way so a
+  new environment gets the same table.
+- **Change a type or rebuild the table:** `DROP TABLE` and run the job. `setup` creates the table
+  again and the notebook fills it. For `silver.sales` and `gold.fact_sales` this is a full reload.
+
+Notebooks never create or alter tables: a column that is not in the table makes the write fail.
+
+## Test with data safely
+
+Raw files are never deleted, so **a test file is permanent data.**
+
+- **Test a change:** upload a file that changes an existing row, check the result, then upload
+  another file that restores the original values. The data ends exactly as before.
+- **Do not test with new rows:** an inserted row can never be removed (see [Known gaps](#known-gaps)).
+  Insert tests need a separate test catalog.
+
+The incremental load of `fact_sales` was tested this way on 2027-01-01 (`Sales_20270101.csv`
+changed one line, `Sales_20270102.csv` restored it).
+
+## Release a code change
+
+1. Branch from `main` (`feature/...`, `fix/...`, `docs/...`).
+2. Optionally deploy the branch to `dev` and run the job to test it:
+   `databricks bundle deploy -t dev` uploads the local files, committed or not.
+3. Open a pull request. CI runs `databricks bundle validate` and the unit tests; `main` accepts
+   only pull requests with a green check.
+4. Merge, then deploy from `main` so the workspace matches it:
+
+   ```bash
+   git checkout main && git pull
+   databricks bundle deploy -t dev
+   ```
+
+Unit tests locally: `uv run --no-sync pytest`.
+
+## CI credentials
+
+CI signs in as the service principal `github-actions-ci` (OAuth), with workspace access only and no
+table permissions. Its secret expires.
+
+Before the expiry date (shown on the service principal's **Secrets** tab):
+
+1. Databricks: Settings → Identity and access → Service principals → `github-actions-ci` →
+   Secrets → **Generate secret**.
+2. GitHub: Settings → Secrets and variables → Actions → update `DATABRICKS_CLIENT_SECRET`.
+3. Rerun the last CI run (Actions → the run → **Re-run jobs**); when it is green, delete the old
+   secret in Databricks.
+
+An expired secret shows up as CI failing in the first step that signs in (*Validate the bundle*).
+
+## Known gaps
+
+- **A row cannot be removed.** Silver keeps the newest version of each key, and a key that is
+  missing from a new file keeps its old version. Raw files are never deleted, so today there is no
+  supported way to remove a key. This matters most for `salespersonregion`: a salesperson who stops
+  covering a region keeps that region, and target achievement uses the old coverage.
+- **No test catalog** for tests that insert rows.
+- **Only a `dev` target**; no production target or automatic deployment yet.
