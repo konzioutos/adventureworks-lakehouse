@@ -45,7 +45,11 @@ Rules:
   loaded again, and Bronze, Silver and Gold are rebuilt from the raw files.
 - A file only needs the rows that are new or changed. For each key, Silver keeps the version
   from the newest file (newest load; within one load, the file name that sorts last).
-- A file cannot remove a row: see [Known gaps](#known-gaps).
+- **Exception: `SalespersonRegion` files are the full list.** Silver uses only the newest file, so
+  it must contain every salesperson-region pair. A pair left out is removed: that is how a
+  salesperson stops covering a region. A file with only some of the pairs makes the Gold check
+  "Every salesperson with a target covers at least one region" fail, and Gold keeps its last good data.
+- Other files cannot remove a row: see [Known gaps](#known-gaps).
 
 ## Monitor
 
@@ -193,9 +197,9 @@ An expired secret shows up as CI failing in the first step that signs in (*Valid
 
 ## Known gaps
 
-- **A row cannot be removed.** Silver keeps the newest version of each key, and a key that is
-  missing from a new file keeps its old version. Raw files are never deleted, so today there is no
-  supported way to remove a key. This matters most for `salespersonregion`: a salesperson who stops
-  covering a region keeps that region, and target achievement uses the old coverage.
+- **A row cannot be removed** from any table except `salespersonregion` (whose files are the full
+  list). Silver keeps the newest version of each key, a key that is missing from a new file keeps its
+  old version, and raw files are never deleted. Products, resellers, regions and salespeople are
+  referenced by sales, so removing them would break the facts anyway; targets are corrected, not removed.
 - **No test catalog** for tests that insert rows.
 - **Only a `dev` target**; no production target or automatic deployment yet.

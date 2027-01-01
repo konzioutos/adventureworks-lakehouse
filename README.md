@@ -184,5 +184,6 @@ Full reasoning and evidence: [docs/design.md](docs/design.md).
 
 - Region assignments have no dates, so historical achievement uses today's assignments.
 - Calendar years only: the source has no fiscal calendar.
-- A new file can correct a row but not remove one (see the [runbook](docs/runbook.md#known-gaps)).
+- A new file can correct a row but not remove one, except `SalespersonRegion` files, which replace
+  the whole list (see the [runbook](docs/runbook.md#known-gaps)).
 - Next: a production target with its own catalog and automated deployment.
