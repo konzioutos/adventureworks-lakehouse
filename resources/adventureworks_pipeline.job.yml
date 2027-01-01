@@ -14,10 +14,16 @@ resources:
         - name: run_id
           default: "{{job.run_id}}" # filled in by Databricks on every run, saved in dq_results
 
-      # The user who deploys the bundle, so no email address is written in the repo
+      # A run that starts while another is running waits for it, instead of being skipped
+      # (prod is started by new files, which can arrive during a run)
+      queue:
+        enabled: true
+
+      # dev: the user who deploys. prod: the address passed at deploy time.
+      # No email address is written in the repo.
       email_notifications:
         on_failure:
-          - ${workspace.current_user.userName}
+          - ${var.alert_email}
 
       tasks:
         # Creates schemas, the checkpoint volume, monitoring.dq_results

@@ -21,8 +21,10 @@ sales targets up to December 2021.
 - **Tables defined once**, with types, comments and constraints. Notebooks only write rows, so a
   schema never changes by accident.
 - **Safe reruns:** Auto Loader checkpoints, `MERGE` on business keys, full overwrites elsewhere.
-- **Shared PySpark helpers with unit tests** (pytest and Databricks Connect), run with a bundle
-  validation on every pull request by GitHub Actions.
+- **Shared PySpark helpers with unit tests** (pytest and Databricks Connect).
+- **CI/CD with GitHub Actions:** validation and tests on every pull request; after a merge and an
+  approval, deployment to a separate `prod` catalog that runs as a service principal and starts
+  when new files arrive.
 
 ## Architecture
 
@@ -144,14 +146,16 @@ The tests run on serverless compute through Databricks Connect, using the CLI pr
 `DATABRICKS_CONFIG_PROFILE` (default `adventureworks-dev`). They build small DataFrames in memory
 and do not read or write any table.
 
-**CI:** every pull request to `main` runs `databricks bundle validate` and the tests in GitHub
-Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)). CI signs in as a dedicated service
-principal with OAuth, with no access to any table.
+**CI/CD:** every pull request to `main` runs `databricks bundle validate` and the tests in GitHub
+Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)), signed in as a service principal
+with no access to any table. After a merge, the same workflow deploys the `prod` target (its own
+catalog, `adventureworks_prod`) once a reviewer approves it. Prod runs as a second service principal
+and starts by itself when new files arrive. Details: [runbook](docs/runbook.md).
 
 ## Repository layout
 
 ```text
-.github/workflows/ci.yml      CI: bundle validation and unit tests on every pull request
+.github/workflows/ci.yml      CI/CD: validation and tests on every pull request, prod deploy after merge
 databricks.yml                bundle: workspace targets and variables
 resources/                    job definition (tasks, dependencies, parameters)
 notebooks/setup/              schemas, tables and constraints
@@ -186,4 +190,4 @@ Full reasoning and evidence: [docs/design.md](docs/design.md).
 - Calendar years only: the source has no fiscal calendar.
 - A new file can correct a row but not remove one, except `SalespersonRegion` files, which replace
   the whole list (see the [runbook](docs/runbook.md#known-gaps)).
-- Next: a production target with its own catalog and automated deployment.
+- Next: a test catalog for automated integration tests of the notebooks.

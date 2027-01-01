@@ -447,19 +447,32 @@ Query 7, July 2017 to May 2020:
 #### O4. Environments, testing and deployment
 
 - **Decision:**
-  - the pipeline is deployed as code with a Databricks bundle (`databricks.yml`), with one target,
-    `dev`, in development mode
-  - the catalog is a job parameter (`catalog`), so another environment needs a target, not code changes
+  - the pipeline is deployed as code with a Databricks bundle (`databricks.yml`) to two targets, each
+    with its own catalog: `dev` (`adventureworks`, development mode, deployed and started by hand)
+    and `prod` (`adventureworks_prod`, production mode)
+  - the catalog is a job parameter (`catalog`), so the notebooks are the same in both environments
   - the shared helpers have unit tests (pytest) that run on serverless compute through Databricks
     Connect, on the same engine as the job
   - every pull request runs `databricks bundle validate` and the unit tests in GitHub Actions, signed
     in as a service principal with no table permissions; `main` accepts only pull requests with a
     green check
-- **Why:** a change is validated before it is merged, and the job that runs is exactly what is in the
-  repository. Running the tests on Databricks avoids the differences of a local Spark installation.
-- **Not yet done:** a production target with its own catalog and automatic deployment from `main`;
-  integration tests of the notebooks, which need a test catalog. The notebooks are tested by runs
-  against acceptance criteria, and changes to the data only with reversible tests (see the runbook).
+  - after a merge, the same workflow deploys `prod`, once a reviewer approves it in the GitHub
+    environment `prod`. It signs in as a second service principal that has permissions only on
+    `adventureworks_prod`; the prod job runs as that principal, never as a person
+  - `prod` starts when new files arrive in its raw volume (file arrival trigger), the same event that
+    means "new data" everywhere else in the design
+- **Why:** a change is validated before it is merged, only merged and approved code reaches `prod`,
+  and what runs there is exactly what is in the repository. Two service principals keep the
+  identity that any pull request can use (CI) away from the one that can write production data.
+  Running the tests on Databricks avoids the differences of a local Spark installation.
+- **Alternatives considered:**
+  - *A schedule instead of the file trigger:* runs when there is nothing new, or waits when there is.
+  - *One service principal for CI and CD:* every pull request would run with an identity that can
+    write to `prod`.
+  - *Deploying `prod` from a laptop:* what runs in production could then differ from `main`.
+- **Not yet done:** integration tests of the notebooks, which need a test catalog. The notebooks are
+  tested by runs against acceptance criteria, and changes to the data only with reversible tests (see
+  the runbook). Table definition changes are applied by hand in each catalog (S1).
 - **Compute:** Databricks Free Edition runs on serverless compute only, so the job defines no
   clusters. The job itself stops a run after one hour (`timeout_seconds`), so a hanging task
   cannot run and cost indefinitely.

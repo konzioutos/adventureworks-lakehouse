@@ -12,17 +12,41 @@ variables:
   catalog:
     description: Unity Catalog catalog of the lakehouse. A target can set another one (e.g. prod).
     default: adventureworks
+  alert_email:
+    description: Where failure emails go. prod gets it at deploy time (--var), so it is not in the repo.
+    default: ${workspace.current_user.userName}
+  prod_service_principal:
+    description: Application id of the service principal that runs prod. Passed at deploy time (--var).
+    default: ""
 
 targets:
+  # Deployed by hand from a laptop, runs as the person who deploys, started by hand.
   dev:
     mode: development
     default: true
     workspace:
       host: https://dbc-0d1ee643-298f.cloud.databricks.com
 
-  ## Optionally, there could be 'staging' or 'prod' targets here.
-  #
-  # prod:
-  #   mode: production
-  #   workspace:
-  #     host: https://dbc-0d1ee643-298f.cloud.databricks.com
+  # Deployed only by the CD workflow (.github/workflows/ci.yml), after approval.
+  prod:
+    mode: production
+    workspace:
+      host: https://dbc-0d1ee643-298f.cloud.databricks.com
+      # The service principal's own folder: not /Workspace/Shared, which every user can edit
+      root_path: /Workspace/Users/${var.prod_service_principal}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: adventureworks_prod
+    # The job runs as the prod service principal, never as a person
+    run_as:
+      service_principal_name: ${var.prod_service_principal}
+    resources:
+      jobs:
+        adventureworks_pipeline:
+          # Runs when new files land in the raw volume. It waits until no file has arrived for
+          # 2 minutes, so a batch of uploads starts one run, and starts at most every 5 minutes.
+          trigger:
+            pause_status: UNPAUSED
+            file_arrival:
+              url: /Volumes/adventureworks_prod/raw/files/
+              wait_after_last_change_seconds: 120
+              min_time_between_triggers_seconds: 300
