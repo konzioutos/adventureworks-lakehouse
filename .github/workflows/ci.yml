@@ -1,0 +1,54 @@
+# Checks every pull request to main: the bundle is valid and the unit tests pass.
+# Nothing is deployed from here.
+#
+# Databricks sign-in: the CI service principal (OAuth), configured in the repository settings:
+#   Variable DATABRICKS_HOST            workspace URL, the same as in databricks.yml
+#   Secret   DATABRICKS_CLIENT_ID       application id of the service principal
+#   Secret   DATABRICKS_CLIENT_SECRET   OAuth secret of the service principal
+# GitHub does not pass secrets to pull requests from forks, so a fork cannot use them.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: # run by hand from the Actions tab
+
+# A new push to the same branch cancels the run that is still going
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same CLI version as used locally, so CI and laptop validate the same way
+      - uses: databricks/setup-cli@main
+        with:
+          version: 1.25.0
+
+      - name: Validate the bundle
+        run: databricks bundle validate -t dev
+
+      - uses: astral-sh/setup-uv@v6
+
+      # --locked: fail if uv.lock does not match pyproject.toml, instead of silently updating it
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Unit tests
+        run: uv run --no-sync pytest

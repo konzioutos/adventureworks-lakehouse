@@ -1,5 +1,7 @@
 # AdventureWorks Sales Analytics Lakehouse
 
+[![CI](https://github.com/konzioutos/adventureworks-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/konzioutos/adventureworks-lakehouse/actions/workflows/ci.yml)
+
 A production-style data pipeline on Databricks. It turns raw AdventureWorks reseller sales files
 into a tested star schema for sales and target-achievement analytics, consumed with Databricks SQL.
 
@@ -19,7 +21,8 @@ sales targets up to December 2021.
 - **Tables defined once**, with types, comments and constraints. Notebooks only write rows, so a
   schema never changes by accident.
 - **Safe reruns:** Auto Loader checkpoints, `MERGE` on business keys, full overwrites elsewhere.
-- **Shared PySpark helpers with unit tests** (pytest and Databricks Connect).
+- **Shared PySpark helpers with unit tests** (pytest and Databricks Connect), run with a bundle
+  validation on every pull request by GitHub Actions.
 
 ## Architecture
 
@@ -141,9 +144,14 @@ The tests run on serverless compute through Databricks Connect, using the CLI pr
 `DATABRICKS_CONFIG_PROFILE` (default `adventureworks-dev`). They build small DataFrames in memory
 and do not read or write any table.
 
+**CI:** every pull request to `main` runs `databricks bundle validate` and the tests in GitHub
+Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)). CI signs in as a dedicated service
+principal with OAuth, with no access to any table.
+
 ## Repository layout
 
 ```text
+.github/workflows/ci.yml      CI: bundle validation and unit tests on every pull request
 databricks.yml                bundle: workspace targets and variables
 resources/                    job definition (tasks, dependencies, parameters)
 notebooks/setup/              schemas, tables and constraints
@@ -175,4 +183,4 @@ Full reasoning and evidence: [docs/design.md](docs/design.md).
 
 - Region assignments have no dates, so historical achievement uses today's assignments.
 - Calendar years only: the source has no fiscal calendar.
-- Next: CI with GitHub Actions, a production target with its own catalog, and a runbook.
+- Next: a production target with its own catalog and automated deployment, and a runbook.
