@@ -4,7 +4,153 @@ This document records the main design decisions of the lakehouse, why they were 
 and the evidence behind them. It does not repeat the code: each notebook describes its
 own table, and column descriptions live in the Unity Catalog table comments.
 
+- [Bronze layer](#bronze-layer)
+- [Silver layer](#silver-layer)
 - [Gold layer](#gold-layer)
+- [Operations](#operations)
+
+How to run and repair the pipeline is in the [runbook](runbook.md).
+
+---
+
+## Bronze layer
+
+Bronze holds the raw files as Delta tables: one table per source file, loaded by
+`notebooks/bronze/ingest_raw_to_bronze.ipynb`.
+
+#### B1. Every column is text
+
+- **Decision:** all source columns are loaded as STRING. Types are set in Silver.
+- **Why:** the files contain values like `$2,024.99` and `Friday, August 25, 2017` that are not
+  numbers or dates to Spark. Loading them as text means ingestion never fails or loses a value
+  because of a format. A value that cannot be converted becomes a failed data quality check in
+  Silver, where the rule and the bad rows are visible.
+- **Alternative considered:** type inference at load time. Values like `$2,024.99` would still be
+  inferred as text, and a value that does not match an inferred type would be moved to
+  `_rescued_data`, leaving NULL in its column. The conversion rules would be split between Bronze
+  and Silver instead of living in one place.
+
+#### B2. Auto Loader, run as a batch
+
+- **Decision:** Auto Loader with `trigger(availableNow=True)`: each run loads the files that arrived
+  since the last run, then stops. A checkpoint per table, in the volume `bronze.checkpoints`,
+  remembers which files are loaded.
+- **Why:** new data arrives as new files, a few times, not continuously. Auto Loader tracks the files
+  itself, so a rerun never loads a file twice, and `availableNow` makes it a normal job task
+  instead of a stream that runs (and costs) all the time.
+- **Alternatives considered:**
+  - *`spark.read` of all files on every run:* reloads everything. Appending would duplicate rows, and
+    overwriting would lose the `_ingested_at` history that Silver uses to find the newest version.
+  - *`COPY INTO`:* would also load each file once. Auto Loader is the tool Databricks recommends for
+    incremental file loading, and it keeps the schema of each table in its checkpoint.
+  - *Lakeflow Declarative Pipelines:* a second framework next to the job, not needed for seven files.
+
+#### B3. Append-only, and raw files are never changed
+
+- **Decision:** new data arrives as new files (`<Name>_YYYYMMDD.csv`). Raw files are never overwritten
+  or deleted, and Bronze only appends. Each row keeps `_source_file` and `_ingested_at`.
+- **Why:** Bronze can always be rebuilt from the raw files, and it keeps every version of every row.
+  Silver picks the newest version (S2), so a correction is simply a newer file.
+- **Trade-off:** a row can be corrected but not removed (see S2 for the one exception).
+
+#### B4. New columns and values that do not fit
+
+- **Decision:** when a file has a new column, Auto Loader stops on purpose; the job retries the task
+  once, and the retry loads the file with the new column (`mergeSchema`). Values that do not fit
+  the columns are kept in `_rescued_data` instead of being dropped.
+- **Why:** a schema change is visible (a retry in the run history) but needs no manual step. Nothing
+  is lost: every Silver table fails a check if `_rescued_data` has a value.
+- **Note:** a new column reaches Bronze only. Silver reads named columns, so using it is a code change.
+
+#### B5. One notebook for all tables
+
+- **Decision:** one notebook loops over the seven tables. A failing table does not stop the others;
+  the task fails at the end and names the failed tables. Column names are cleaned for Delta
+  (e.g. `Unit Price` → `Unit_Price`).
+- **Why:** the seven tables are loaded the same way, so one loop has one place to change.
+- **Alternative deferred:** a `for_each_task` in the job, one task per table, which would show each
+  table separately in the run and allow retrying one table. Worth it when there are more tables.
+
+---
+
+## Silver layer
+
+Silver holds one typed, cleaned and checked table per source: `notebooks/silver/silver_<table>.ipynb`.
+
+#### S1. Tables are defined once; notebooks only write rows
+
+- **Decision:** `notebooks/setup/setup.ipynb` creates every Silver and Gold table with column types,
+  comments and constraints. Notebooks write with `INSERT OVERWRITE ... BY NAME` or `MERGE`, and
+  never create or change a table.
+- **Why:** a schema cannot change by accident. A column the notebook produces that is not in the
+  table makes the write fail, instead of silently adding a column.
+- **Trade-off:** `CREATE TABLE IF NOT EXISTS` does not change an existing table, so a definition
+  change needs an `ALTER TABLE` or a rebuild (see the runbook).
+
+#### S2. The newest version of each key
+
+- **Decision:** for each key, Silver keeps the row from the newest file: the latest `_ingested_at`,
+  then the file name that sorts last (`keep_latest`). If the newest file has the same key twice,
+  both rows are kept, so the "key is unique" check fails.
+- **Why:** the order is deterministic, so a rerun gives the same result. Picking one of two
+  duplicates at random would silently drop the other.
+- **Exception:** `SalespersonRegion` files are the full list, and only the newest file is used
+  (`keep_latest_file`), so a removed assignment disappears (G5).
+
+#### S3. Full rebuild, except `sales`
+
+- **Decision:** the six small tables are rebuilt from Bronze on every run. `sales` is incremental: it
+  processes only Bronze rows with `_ingested_at` later than the newest one already in Silver, and
+  writes them with a `MERGE` on (`SalesOrderNumber`, `ProductKey`).
+- **Why:** a rebuild is always correct and cheap for small tables. `sales` is the table that grows,
+  so its run time should follow the new data, not the whole history. At today's size (57,851 lines)
+  a rebuild would also be fast: the pattern is there for growth, and Gold reuses it (G9).
+- **Safe reruns:** the watermark is read from the Silver table itself, and the `MERGE` updates a line
+  that already exists, so a failed or repeated run never duplicates rows.
+
+#### S4. A failed check stops the table; bad rows are not quarantined
+
+- **Decision:** every notebook runs its checks before writing. If any check fails, nothing is written
+  to that table, the job fails, and the tasks that depend on it do not run. There is no quarantine
+  table for bad rows.
+- **Why:**
+  - the source is a small set of curated files; a bad row almost always means a bad file, which has
+    to be fixed at the source anyway (a corrected file, B3)
+  - loading the good rows and setting the bad ones aside would leave Silver incomplete without
+    anyone noticing: sales without their order lines, totals that no longer match
+  - nothing is discarded silently: the bad rows stay in Bronze, the task output shows them,
+    `monitoring.dq_results` records the failure, and an email is sent
+- **Trade-off:** one bad row blocks the whole table, and everything after it, until it is fixed.
+  For a large, continuous feed, a quarantine table would be the better choice.
+- **Alternative considered:** Lakeflow expectations (drop, warn or fail per rule). Their "fail" mode is
+  what the notebooks do; they would mean moving to Lakeflow Declarative Pipelines (B2).
+
+#### S5. Which constraints are enforced
+
+- **Decision:** `NOT NULL` and `CHECK` constraints are declared and enforced by Delta. Primary and
+  foreign keys are declared but informational: Databricks does not enforce them.
+- **Why:** the enforced constraints are a safety net for any write, also one that skips the notebook.
+  The keys document the model for readers and tools. Because they are not
+  enforced, the uniqueness and "key exists" checks in the notebooks are what actually protect the data.
+
+#### S6. Cleaning rules
+
+| Rule | Why |
+|---|---|
+| Money text → `DECIMAL` (`$2,024.99` → `2024.9900`) | Exact amounts; `DOUBLE` would round |
+| Long dates → `DATE` (the day name is removed first: Spark cannot read it) | A real date for joins and filters |
+| `try_` conversions plus a check that the result is not NULL | A bad value fails a named check instead of the whole query |
+| `Color = 'NA'` → NULL | "NA" means "no color", not a color |
+| Display colors (hex codes) of products dropped | Formatting for a report, not business data; they stay in Bronze |
+| `Group` → `Territory_Group`, `State-Province` → `State_Province`, `Country-Region` → `Country_Region` | `GROUP` is a SQL keyword and `-` needs backticks in every query |
+| `UPN` lowercased | The same person always has the same value |
+| `EmployeeID` stays STRING | An identifier, not a number to calculate with |
+| Text values trimmed | Spaces around a value would break joins and comparisons |
+
+Reseller names are not unique (two names appear twice): `ResellerKey` is the key.
+
+Every Silver row keeps `_source_file`, `_ingested_at` and `_processed_at`, so any value can be traced
+back to its file.
 
 ---
 
@@ -262,3 +408,58 @@ Query 7, July 2017 to May 2020:
 - If the last loaded month is incomplete (sales only up to a day inside the month), its achievement
   looks too low: the data cannot tell a partial month from a complete one. Today the last month,
   May 2020, is complete.
+
+---
+
+## Operations
+
+#### O1. One job, ordered by dependencies
+
+- **Decision:** one Databricks job (`resources/adventureworks_pipeline.job.yml`) runs every step:
+  `setup`, Bronze, the seven Silver tasks, then the Gold tasks. Each task waits only for the tasks
+  whose tables it reads, so independent tasks run in parallel.
+- **Why:** one run moves all layers forward together, so Gold is always built from the Silver of the
+  same run. A failed task stops only the tasks after it. The dependencies are written in one file
+  and reviewed like code.
+- **Alternative considered:** one job per layer, each started by the previous one. More jobs to deploy
+  and watch, and a layer could run on stale input.
+
+#### O2. Every task is safe to rerun
+
+- **Decision:** a run, a repeated run, or a repair of a failed run always gives the same result.
+- **How:** Auto Loader checkpoints (Bronze), `MERGE` on business keys with the watermark read from the
+  target table (`silver.sales`, `gold.fact_sales`), and full replacement everywhere else. The job
+  allows one run at a time (`max_concurrent_runs: 1`), so two runs never write the same table, and
+  every task reads tables that no other task is writing.
+- **Why:** after a failure, the fix is always "fix the cause and run again", with no clean-up step.
+
+#### O3. Monitoring
+
+- **Decision:** every check writes one row to `monitoring.dq_results` (table, rule, number of bad rows,
+  PASS or FAIL, time, job run id), also when it passes. A failed task sends an email to the user who
+  deployed the bundle.
+- **Why:** PASS rows prove that the checks ran, and show trends over time. The run id links each
+  result to its run.
+- **Known gaps:** the bad rows themselves are not stored, only their count (the task output shows up
+  to 10). Row counts per run are not stored either, so a sudden drop in volume that breaks no rule
+  is not detected.
+
+#### O4. Environments, testing and deployment
+
+- **Decision:**
+  - the pipeline is deployed as code with a Databricks bundle (`databricks.yml`), with one target,
+    `dev`, in development mode
+  - the catalog is a job parameter (`catalog`), so another environment needs a target, not code changes
+  - the shared helpers have unit tests (pytest) that run on serverless compute through Databricks
+    Connect, on the same engine as the job
+  - every pull request runs `databricks bundle validate` and the unit tests in GitHub Actions, signed
+    in as a service principal with no table permissions; `main` accepts only pull requests with a
+    green check
+- **Why:** a change is validated before it is merged, and the job that runs is exactly what is in the
+  repository. Running the tests on Databricks avoids the differences of a local Spark installation.
+- **Not yet done:** a production target with its own catalog and automatic deployment from `main`;
+  integration tests of the notebooks, which need a test catalog. The notebooks are tested by runs
+  against acceptance criteria, and changes to the data only with reversible tests (see the runbook).
+- **Compute:** Databricks Free Edition runs on serverless compute only, so the job defines no
+  clusters. The job itself stops a run after one hour (`timeout_seconds`), so a hanging task
+  cannot run and cost indefinitely.
