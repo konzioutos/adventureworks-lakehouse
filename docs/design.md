@@ -64,7 +64,8 @@ erDiagram
   `SalesOrderNumber` stays in the fact as a degenerate dimension.
 - `fact_sales_target` turns `EmployeeID` into `EmployeeKey` through `dim_salesperson`, so both facts
   share the same salesperson dimension. This is safe because `EmployeeID` is unique (Silver check DQ-005).
-- `agg_salesperson_month` columns: `target`, `covered_region_sales`, `variance`, `achievement_pct`
+- `agg_salesperson_month` columns: `Target`, `covered_region_sales`, `variance`, `achievement_ratio`
+  (a ratio, 1.0 = 100%: the name says what the value is, so nobody multiplies it by 100 twice)
   (see decisions G3 to G6).
 
 ### KPI definitions
@@ -83,8 +84,8 @@ erDiagram
 | YoY growth % | Revenue of a period / revenue of the same months one year earlier − 1 | No |
 | Own sales (per salesperson) | `SUM(Sales)` by `fact_sales.EmployeeKey` | Yes: each order line has one salesperson |
 | Covered region sales | Sales of the regions assigned to the salesperson | **No**: a region is covered by 3.9 salespeople on average |
-| Target | `SUM(target)` | Across months of one salesperson only (G4) |
-| Target achievement % | `SUM(covered_region_sales) / SUM(target)` | No: never an average of monthly percentages |
+| Target | `SUM(Target)` | Across months of one salesperson only (G4) |
+| Target achievement % | `SUM(covered_region_sales) / SUM(Target)` | No: never an average of monthly `achievement_ratio` values |
 
 ### Decisions
 
@@ -152,9 +153,11 @@ erDiagram
 
 #### G6. Months without sales data have no actual value, not zero
 
-- **Decision:** in `agg_salesperson_month`, `covered_region_sales` is NULL for months after the last
-  month in `fact_sales`; inside the loaded period, a month without sales is 0. A month without a
-  target has `target` NULL, not 0.
+- **Decision:** in `agg_salesperson_month`, `covered_region_sales` is NULL for months outside the
+  loaded period (before the first or after the last month in `fact_sales`); inside the loaded period,
+  a month without sales is 0. A month without a target has `Target` NULL, not 0.
+  The table has a row for every salesperson and month from the first to the last month of sales or
+  targets, except rows that have neither a target nor sales data.
 - **Why:** sales end on 2020-05-31, but targets continue to 2021-06 (9 salespeople) or 2021-12
   (9 salespeople) (queries 1 and 9). Showing 0% achievement for those months would mean "sold nothing"
   when the truth is "no data yet". The last loaded month is read from the data on every run.
@@ -201,7 +204,7 @@ All checks run with `run_quality_checks` before writing, and are saved in `monit
 | `dim_date` | Covers every `OrderDate` and every target month |
 | `fact_sales` | Row count, `SUM(Sales)` and `SUM(Cost)` equal silver.sales |
 | `fact_sales_target` | Every target has a salesperson; `SUM(Target)` equals silver.targets |
-| `agg_salesperson_month` | `SUM(target)` equals silver.targets; `SUM(covered_region_sales)` equals the sum over regions of (region sales × number of salespeople covering the region), so each sale is counted exactly once per covering salesperson |
+| `agg_salesperson_month` | Target rows and `SUM(Target)` equal silver.targets; `SUM(covered_region_sales)` equals the sum over regions of (region sales × number of salespeople covering the region), so each sale is counted exactly once per covering salesperson; `covered_region_sales` is NULL exactly outside the loaded period (G6) |
 | `dim_salesperson` | At most one Director of Sales (G4) |
 | `bridge_salesperson_region` | The Director of Sales covers every region (G4) |
 
@@ -252,3 +255,6 @@ Query 7, July 2017 to May 2020:
 - The rule that targets cover the salesperson's regions is inferred from the data (G3).
 - Calendar years only: the source has no fiscal calendar.
 - No attribute history in dimensions (G2).
+- If the last loaded month is incomplete (sales only up to a day inside the month), its achievement
+  looks too low: the data cannot tell a partial month from a complete one. Today the last month,
+  May 2020, is complete.
