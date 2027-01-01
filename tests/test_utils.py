@@ -8,6 +8,7 @@ from pyspark.sql.types import DecimalType
 from adventureworks.utils import (
     date_dimension,
     keep_latest,
+    keep_latest_file,
     parse_long_date,
     parse_money,
     rescued_rows,
@@ -134,6 +135,51 @@ def test_keep_latest_key_of_several_columns(spark):
         ("SO1", "10", "new"),
         ("SO1", "20", "other line"),
     ]
+
+
+# ---------------------------------------------------------------- keep_latest_file
+
+def kept_from_file(df):
+    return sorted((row.key, row.value) for row in keep_latest_file(df).collect())
+
+
+def test_keep_latest_file_removes_rows_missing_from_the_newest_file(spark):
+    df = bronze(spark, [
+        ("1", "old", "SalespersonRegion.csv", NOV_1),
+        ("2", "old", "SalespersonRegion.csv", NOV_1),
+        ("1", "new", "SalespersonRegion_20261201.csv", DEC_1),  # key 2 is no longer in the list
+    ])
+
+    assert kept_from_file(df) == [("1", "new")]
+
+
+def test_keep_latest_file_newest_ingestion_wins_over_file_name(spark):
+    df = bronze(spark, [
+        ("1", "old", "SalespersonRegion_20261201.csv", NOV_1),
+        ("2", "new", "SalespersonRegion.csv", DEC_1),  # loaded later: wins, whatever its name
+    ])
+
+    assert kept_from_file(df) == [("2", "new")]
+
+
+def test_keep_latest_file_same_run_newest_file_name_wins(spark):
+    df = bronze(spark, [
+        ("1", "base file", "SalespersonRegion.csv", NOV_1),
+        ("2", "base file", "SalespersonRegion.csv", NOV_1),
+        ("1", "1 Dec file", "SalespersonRegion_20261201.csv", NOV_1),
+    ])
+
+    assert kept_from_file(df) == [("1", "1 Dec file")]
+
+
+def test_keep_latest_file_keeps_duplicates_of_the_newest_file(spark):
+    # Both rows stay, so the "key is unique" check of the notebook fails
+    df = bronze(spark, [
+        ("1", "a", "SalespersonRegion_20261201.csv", NOV_1),
+        ("1", "b", "SalespersonRegion_20261201.csv", NOV_1),
+    ])
+
+    assert kept_from_file(df) == [("1", "a"), ("1", "b")]
 
 
 # ---------------------------------------------------------------- rescued_rows

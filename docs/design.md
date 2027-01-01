@@ -150,6 +150,10 @@ erDiagram
   situation only; the data cannot confirm this.
 - **Known limitation:** achievement for 2017 to 2020 uses today's assignments. If assignments
   changed over time, historical achievement is an approximation.
+- **Each `SalespersonRegion` file is the full list.** Silver uses only the newest file, so a
+  removed assignment disappears. Keeping the newest version of each pair, as the other tables do,
+  could never remove a pair, and coverage would only ever grow. A Gold check that every salesperson
+  with a target covers at least one region catches a file that holds only some of the pairs.
 
 #### G6. Months without sales data have no actual value, not zero
 
@@ -206,7 +210,7 @@ All checks run with `run_quality_checks` before writing, and are saved in `monit
 | `fact_sales_target` | Every target has a salesperson; `SUM(Target)` equals silver.targets |
 | `agg_salesperson_month` | Target rows and `SUM(Target)` equal silver.targets; `SUM(covered_region_sales)` equals the sum over regions of (region sales × number of salespeople covering the region), so each sale is counted exactly once per covering salesperson; `covered_region_sales` is NULL exactly outside the loaded period (G6) |
 | `dim_salesperson` | At most one Director of Sales (G4) |
-| `bridge_salesperson_region` | The Director of Sales covers every region (G4) |
+| `bridge_salesperson_region` | The Director of Sales covers every region (G4); every salesperson with a target covers at least one region (G5) |
 
 ### Profiling results
 

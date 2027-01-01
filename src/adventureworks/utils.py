@@ -60,6 +60,24 @@ def keep_latest(df, key):
     )
 
 
+def keep_latest_file(df):
+    """Keep only the rows of the newest file: for sources where every file is the full list.
+
+    Newest file = latest _ingested_at, then the file name that sorts last (the same order as
+    keep_latest). Rows of older files are dropped, so a row that is missing from the newest file
+    is removed. That is how a full list removes a row, which keep_latest cannot do.
+
+    Use it only when every new file contains the whole list: a file with only the changed rows
+    would replace the whole list.
+    """
+    newest_file = (
+        df.select("_ingested_at", "_source_file")
+        .orderBy(F.col("_ingested_at").desc(), F.col("_source_file").desc())
+        .limit(1)
+    )
+    return df.join(newest_file, ["_ingested_at", "_source_file"], "left_semi")
+
+
 def rescued_rows(df):
     """Rows with values in _rescued_data: data that did not fit the columns in Bronze.
 
