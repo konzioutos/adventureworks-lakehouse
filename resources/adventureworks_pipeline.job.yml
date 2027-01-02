@@ -19,11 +19,8 @@ resources:
       queue:
         enabled: true
 
-      # dev: the user who deploys. prod: the address passed at deploy time.
-      # No email address is written in the repo.
-      email_notifications:
-        on_failure:
-          - ${var.alert_email}
+      # Failure emails are set per target in databricks.yml: dev and prod send them, test does not
+      # (CI reports its failures).
 
       tasks:
         # Creates schemas, the checkpoint volume, monitoring.dq_results

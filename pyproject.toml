@@ -16,6 +16,10 @@ environment_version = "5"
 testpaths = ["tests"]
 # Shared code: src/adventureworks
 pythonpath = ["src"]
+# A plain `pytest` runs the unit tests only. The integration tests need the test catalog to be
+# loaded first, so CI runs them on purpose with `pytest -m integration <file>`.
+addopts = "-m 'not integration'"
+markers = ["integration: reads the test catalog after a pipeline run (tests/integration)"]
 
 # managed by databricks environments setup-local — do not edit
 [tool.uv]

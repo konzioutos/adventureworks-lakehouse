@@ -1,0 +1,5 @@
+SalesOrderNumber	OrderDate	ProductKey	ResellerKey	EmployeeKey	SalesTerritoryKey	Quantity	Unit Price	Sales	Cost
+SO1	Saturday, July 1, 2017	10	500	102	1	2	$1,000.00	$2,000.00	$1,500.00
+SO1	Saturday, July 1, 2017	20	500	102	1	1	$20.00	$20.00	$25.00
+SO2	Tuesday, July 18, 2017	30	501	103	3	10	$5.00	$50.00	$30.00
+SO3	Wednesday, August 2, 2017	10	500	101	2	1	$1,000.00	$1,000.00	$750.00

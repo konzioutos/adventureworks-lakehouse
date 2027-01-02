@@ -1,9 +1,11 @@
 # CI: every pull request to main and every push to main must pass validate-and-test.
+#     Pull requests that change pipeline code also run integration-test: the whole pipeline on
+#     synthetic files in the test catalog (tests/integration).
 # CD: after a push to main passes, deploy-prod deploys the prod target, once approved.
 #
 # Repository settings (Settings -> Secrets and variables -> Actions):
 #   Variable DATABRICKS_HOST            workspace URL, the same as in databricks.yml
-#   Secret   DATABRICKS_CLIENT_ID       CI service principal (no table permissions)
+#   Secret   DATABRICKS_CLIENT_ID       CI service principal (permissions on adventureworks_test only)
 #   Secret   DATABRICKS_CLIENT_SECRET
 # Environment "prod" (Settings -> Environments -> prod, with a required reviewer):
 #   Variable PROD_DATABRICKS_CLIENT_ID  prod service principal (owns the prod catalog, runs the job)
@@ -22,11 +24,12 @@ on:
     branches: [main]
   workflow_dispatch: # run by hand from the Actions tab
 
-# A new push to the same pull request cancels its older CI run.
-# Runs on main are never cancelled: stopping a deployment halfway would leave it incomplete.
+# One run per branch at a time; a newer push waits for it. Runs are never cancelled halfway:
+# a cancelled step does not stop the Databricks job it started, and a deployment stopped halfway
+# would be incomplete.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -59,6 +62,75 @@ jobs:
 
       - name: Unit tests
         run: uv run --no-sync pytest
+
+  # Which files the pull request changes. Docs-only pull requests skip the integration test
+  # (and its serverless time); a skipped job still counts as passed for a required check.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pipeline: ${{ steps.diff.outputs.pipeline }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Does the pull request change pipeline code?
+        id: diff
+        run: |
+          changed=$(git diff --name-only "origin/$GITHUB_BASE_REF...HEAD")
+          echo "$changed"
+          if echo "$changed" | grep -qE '^(notebooks|src|resources|tests|\.github)/|^(databricks\.yml|pyproject\.toml|uv\.lock)$'; then
+            echo "pipeline=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pipeline=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  integration-test:
+    needs: [validate-and-test, changes]
+    if: needs.changes.outputs.pipeline == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # One test at a time across all pull requests: they share the test catalog
+    concurrency:
+      group: integration-test
+      cancel-in-progress: false
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: databricks/setup-cli@main
+        with:
+          version: 1.25.0
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # The code of this pull request, deployed to the test target (catalog adventureworks_test)
+      - name: Deploy the test target
+        run: databricks bundle deploy -t test
+
+      - name: Empty the test catalog
+        run: uv run --no-sync python tests/integration/reset_test_catalog.py
+
+      - name: Upload the step 1 files
+        run: |
+          for file in tests/integration/data/step1/*.csv; do
+            databricks fs cp "$file" "dbfs:/Volumes/adventureworks_test/raw/files/$(basename "$file")"
+          done
+
+      - name: Run the pipeline on step 1
+        run: databricks bundle run adventureworks_pipeline -t test
+
+      - name: Check step 1
+        run: uv run --no-sync pytest -m integration tests/integration/test_step1.py
 
   deploy-prod:
     needs: validate-and-test

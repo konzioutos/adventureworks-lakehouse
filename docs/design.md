@@ -454,7 +454,7 @@ Query 7, July 2017 to May 2020:
   - the shared helpers have unit tests (pytest) that run on serverless compute through Databricks
     Connect, on the same engine as the job
   - every pull request runs `databricks bundle validate` and the unit tests in GitHub Actions, signed
-    in as a service principal with no table permissions; `main` accepts only pull requests with a
+    in as a service principal with permissions on the test catalog only; `main` accepts only pull requests with a
     green check
   - after a merge, the same workflow deploys `prod`, once a reviewer approves it in the GitHub
     environment `prod`. It signs in as a second service principal that has permissions only on
@@ -470,9 +470,17 @@ Query 7, July 2017 to May 2020:
   - *One service principal for CI and CD:* every pull request would run with an identity that can
     write to `prod`.
   - *Deploying `prod` from a laptop:* what runs in production could then differ from `main`.
-- **Not yet done:** integration tests of the notebooks, which need a test catalog. The notebooks are
-  tested by runs against acceptance criteria, and changes to the data only with reversible tests (see
-  the runbook). Table definition changes are applied by hand in each catalog (S1).
+  - pull requests that change pipeline code also run an **integration test**: CI deploys the pull
+    request's code to a third target, `test` (catalog `adventureworks_test`), empties the catalog,
+    loads a few synthetic files and checks the Silver and Gold tables against values worked out by
+    hand. The CI service principal has permissions on this catalog only; it holds synthetic data, so
+    it is emptied on every run
+- **Why the integration test uses synthetic files, not a copy of the real data:** a handful of rows,
+  each there for a reason (two versions of a product, `Color = NA`, a sale outside the salesperson's
+  regions, a target after the last sales month), gives expected values that can be worked out by hand,
+  and a failure points to one rule. The real data was checked once against the profiling results.
+- **Not yet done:** the integration test covers one load; a second, incremental load (changed, new
+  and removed rows) is next. Table definition changes are applied by hand in each catalog (S1).
 - **Compute:** Databricks Free Edition runs on serverless compute only, so the job defines no
   clusters. The job itself stops a run after one hour (`timeout_seconds`), so a hanging task
   cannot run and cost indefinitely.
