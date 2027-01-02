@@ -197,6 +197,17 @@ changed one line, `Sales_20270102.csv` restored it).
    databricks bundle deploy -t dev
    ```
 
+A pull request that changes pipeline code (`notebooks/`, `src/`, `resources/`, `tests/`, the bundle or
+the workflow) also runs **integration-test**: CI deploys the pull request's code to the `test` target,
+empties the catalog `adventureworks_test`, uploads the synthetic files in `tests/integration/data/step1`,
+runs the job, and checks the tables with `tests/integration/test_step1.py`. It takes about 10 minutes.
+Only one integration test runs at a time, because all pull requests share the test catalog.
+Documentation-only pull requests skip it.
+
+When it fails, open the failed step: *Run the pipeline* (a task failed: the Databricks run is linked in
+the log) or *Check step 1* (the pipeline ran, but a table has a wrong value: pytest shows expected and
+actual). The test catalog keeps the last test's tables, so they can be queried until the next test.
+
 A deployment changes the job and the notebooks, not the data: the next `prod` run uses the new code.
 A change to a table definition also needs the steps in [Change a table definition](#change-a-table-definition),
 on the `prod` catalog.
@@ -207,7 +218,7 @@ Unit tests locally: `uv run --no-sync pytest`.
 
 | Service principal | Used by | Permissions | GitHub |
 |---|---|---|---|
-| `github-actions-ci` | CI (validate, tests) | Workspace access only, no tables | Repository secrets `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` |
+| `github-actions-ci` | CI (validate, unit and integration tests) | Workspace access, `ALL PRIVILEGES` on `adventureworks_test` only (synthetic data) | Repository secrets `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` |
 | `adventureworks-prod` | CD (deploy) and the prod job | Workspace access, `ALL PRIVILEGES` on `adventureworks_prod` only | Environment `prod`: variable `PROD_DATABRICKS_CLIENT_ID`, secrets `PROD_DATABRICKS_CLIENT_SECRET` and `ALERT_EMAIL` |
 
 Their OAuth secrets expire. Before the expiry date (shown on the service principal's **Secrets** tab):
@@ -227,6 +238,7 @@ An expired secret shows up as the first step that signs in failing (*Validate th
   list). Silver keeps the newest version of each key, a key that is missing from a new file keeps its
   old version, and raw files are never deleted. Products, resellers, regions and salespeople are
   referenced by sales, so removing them would break the facts anyway; targets are corrected, not removed.
-- **No test catalog** for tests that insert rows.
+- **The integration test covers one load (step 1) so far**: not yet a second, incremental load with
+  changed, new and removed rows.
 - **Table definition changes are not deployed.** `setup` creates missing tables but does not change
   existing ones, so a changed definition needs a manual `ALTER TABLE` or rebuild in each catalog.

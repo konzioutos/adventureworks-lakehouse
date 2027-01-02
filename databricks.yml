@@ -26,6 +26,21 @@ targets:
     default: true
     workspace:
       host: https://dbc-0d1ee643-298f.cloud.databricks.com
+    resources:
+      jobs:
+        adventureworks_pipeline:
+          email_notifications:
+            on_failure:
+              - ${var.alert_email}
+
+  # Deployed and run by CI on pull requests that change pipeline code, on small synthetic files
+  # (tests/integration). The catalog is emptied before every test run. No emails: CI reports failures.
+  test:
+    mode: development
+    workspace:
+      host: https://dbc-0d1ee643-298f.cloud.databricks.com
+    variables:
+      catalog: adventureworks_test
 
   # Deployed only by the CD workflow (.github/workflows/ci.yml), after approval.
   prod:
@@ -42,6 +57,9 @@ targets:
     resources:
       jobs:
         adventureworks_pipeline:
+          email_notifications:
+            on_failure:
+              - ${var.alert_email}
           # Runs when new files land in the raw volume. It waits until no file has arrived for
           # 2 minutes, so a batch of uploads starts one run, and starts at most every 5 minutes.
           trigger:

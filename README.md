@@ -21,7 +21,9 @@ sales targets up to December 2021.
 - **Tables defined once**, with types, comments and constraints. Notebooks only write rows, so a
   schema never changes by accident.
 - **Safe reruns:** Auto Loader checkpoints, `MERGE` on business keys, full overwrites elsewhere.
-- **Shared PySpark helpers with unit tests** (pytest and Databricks Connect).
+- **Tested on two levels:** unit tests for the shared PySpark helpers, and an integration test that
+  runs the whole pipeline on synthetic files in a separate test catalog and checks every layer
+  against values worked out by hand (pytest and Databricks Connect).
 - **CI/CD with GitHub Actions:** validation and tests on every pull request; after a merge and an
   approval, deployment to a separate `prod` catalog that runs as a service principal and starts
   when new files arrive.
@@ -148,7 +150,7 @@ and do not read or write any table.
 
 **CI/CD:** every pull request to `main` runs `databricks bundle validate` and the tests in GitHub
 Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)), signed in as a service principal
-with no access to any table. After a merge, the same workflow deploys the `prod` target (its own
+with access to the test catalog only. After a merge, the same workflow deploys the `prod` target (its own
 catalog, `adventureworks_prod`) once a reviewer approves it. Prod runs as a second service principal
 and starts by itself when new files arrive. Details: [runbook](docs/runbook.md).
 
@@ -190,4 +192,4 @@ Full reasoning and evidence: [docs/design.md](docs/design.md).
 - Calendar years only: the source has no fiscal calendar.
 - A new file can correct a row but not remove one, except `SalespersonRegion` files, which replace
   the whole list (see the [runbook](docs/runbook.md#known-gaps)).
-- Next: a test catalog for automated integration tests of the notebooks.
+- Next: extend the integration test with a second, incremental load (changed, new and removed rows).
